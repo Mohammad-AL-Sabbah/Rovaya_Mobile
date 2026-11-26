@@ -36,6 +36,7 @@
     "expo-symbols": "~55.0.9",
     "expo-system-ui": "~55.0.22",
     "expo-updates": "~55.0.33",
+    "expo-video": "~55.0.21",
     "expo-web-browser": "~55.0.20",
     "i18next": "^26.5.3",
     "react": "19.2.0",

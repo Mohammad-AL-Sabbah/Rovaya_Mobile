@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as SecureStore from 'expo-secure-store';
 import { Brand } from '@/constants/brand';
+import TripDetailsModal from '@/components/TripDetailsModal';
 
 const BACKEND_URL = 'https://rovayabackend.runasp.net';
 
@@ -34,14 +35,18 @@ function extractTripMeta(itineraryJson: string, fallbackTitle: string) {
     return {
       titleAr: plan.trip_title || fallbackTitle,
       titleEn: plan.trip_title_en || plan.trip_title || fallbackTitle,
+      daysCount: Array.isArray(plan.days) ? plan.days.length : 0,
+      placesCount: Array.isArray(plan.days)
+        ? plan.days.reduce((s: number, d: any) => s + (d.activities?.length ?? 0), 0)
+        : 0,
     };
   } catch {
-    return { titleAr: fallbackTitle, titleEn: fallbackTitle };
+    return { titleAr: fallbackTitle, titleEn: fallbackTitle, daysCount: 0, placesCount: 0 };
   }
 }
 
 export default function MyTripsArchivedScreen() {
-  const { t, i18n } = useTranslation();
+  const { i18n } = useTranslation();
   const insets = useSafeAreaInsets();
 
   const isArabic = !!i18n.language?.startsWith('ar');
@@ -51,6 +56,7 @@ export default function MyTripsArchivedScreen() {
   const [trips, setTrips] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<number | null>(null);
+  const [selectedTrip, setSelectedTrip] = useState<any | null>(null);
 
   const fetchTrips = useCallback(async () => {
     setLoading(true);
@@ -75,6 +81,7 @@ export default function MyTripsArchivedScreen() {
     }
   }, []);
 
+  // يُعاد الجلب عند العودة من شاشة التعديل
   useFocusEffect(
     useCallback(() => {
       fetchTrips();
@@ -93,6 +100,7 @@ export default function MyTripsArchivedScreen() {
       });
 
       if (response.ok) {
+        setSelectedTrip(null);
         Alert.alert(tr('نجاح', 'Success'), tr('تم تفعيل الرحلة', 'Trip activated'));
         fetchTrips();
       } else {
@@ -147,12 +155,24 @@ export default function MyTripsArchivedScreen() {
     }
   };
 
+  // فتح شاشة تعديل الرحلة
+  const handleEdit = (trip: any) => {
+    setSelectedTrip(null);
+    router.push({
+      pathname: '/trip/update',
+      params: { tripId: String(trip.id), tripData: trip.itineraryJson },
+    });
+  };
+
   const renderTripItem = useCallback(({ item }: { item: any }) => {
     const meta = extractTripMeta(item.itineraryJson, item.tripTitle);
     const displayTitle = pick(meta.titleAr, meta.titleEn);
 
     return (
-      <View style={styles.tripCard}>
+      <Pressable
+        onPress={() => setSelectedTrip(item)}
+        style={({ pressed }) => [styles.tripCard, pressed && { opacity: 0.92 }]}
+      >
         <View style={styles.cardHeader}>
           <View style={styles.statusBadge}>
             <Ionicons name="archive-outline" size={16} color={Brand.muted} />
@@ -172,10 +192,27 @@ export default function MyTripsArchivedScreen() {
             <Ionicons name="calendar-outline" size={16} color={Brand.muted} />
             <Text style={styles.metaText}>{item.startDate}</Text>
           </View>
+          {meta.daysCount > 0 && (
+            <View style={styles.metaItem}>
+              <Ionicons name="sunny-outline" size={16} color={Brand.muted} />
+              <Text style={styles.metaText}>{meta.daysCount} {tr('أيام', 'Days')}</Text>
+            </View>
+          )}
+          {meta.placesCount > 0 && (
+            <View style={styles.metaItem}>
+              <Ionicons name="location-outline" size={16} color={Brand.muted} />
+              <Text style={styles.metaText}>{meta.placesCount} {tr('أماكن', 'Places')}</Text>
+            </View>
+          )}
           <View style={styles.metaItem}>
             <Ionicons name="cash-outline" size={16} color={Brand.muted} />
             <Text style={styles.metaText}>${item.totalBudget}</Text>
           </View>
+        </View>
+
+        <View style={styles.detailsHint}>
+          <Text style={styles.detailsHintText}>{tr('اضغط لعرض كل التفاصيل', 'Tap to view all details')}</Text>
+          <Ionicons name={isArabic ? 'chevron-back' : 'chevron-forward'} size={16} color={Brand.green} />
         </View>
 
         <View style={styles.cardActions}>
@@ -185,6 +222,13 @@ export default function MyTripsArchivedScreen() {
           >
             <Ionicons name="map-outline" size={18} color={Brand.white} />
             <Text style={styles.mapBtnText}>{tr('الخريطة', 'Map')}</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => handleEdit(item)}
+            style={[styles.actionBtn, styles.editBtn]}
+          >
+            <Ionicons name="create-outline" size={18} color={Brand.green} />
           </Pressable>
 
           <Pressable
@@ -210,7 +254,7 @@ export default function MyTripsArchivedScreen() {
             <Ionicons name="trash-outline" size={18} color={Brand.danger || '#E74C3C'} />
           </Pressable>
         </View>
-      </View>
+      </Pressable>
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [languageKey, actionLoading, isArabic]);
@@ -253,6 +297,20 @@ export default function MyTripsArchivedScreen() {
           showsVerticalScrollIndicator={false}
         />
       )}
+
+      {/* نافذة تفاصيل الرحلة (مع زر التفعيل للأرشيف) */}
+      <TripDetailsModal
+        visible={!!selectedTrip}
+        trip={selectedTrip}
+        onClose={() => setSelectedTrip(null)}
+        onEdit={handleEdit}
+        onViewMap={(trip) => {
+          setSelectedTrip(null);
+          handleViewMap(trip.itineraryJson);
+        }}
+        onActivate={(trip) => handleActivate(trip.id)}
+        activating={actionLoading === selectedTrip?.id}
+      />
     </View>
   );
 }
@@ -275,14 +333,18 @@ const styles = StyleSheet.create({
   statusText: { fontSize: 12, fontWeight: '700', color: Brand.muted },
   dateText: { fontSize: 12, color: Brand.muted, fontWeight: '600' },
   tripTitle: { fontSize: 18, fontWeight: '800', color: Brand.greenText, marginBottom: 12, lineHeight: 24 },
-  tripMeta: { flexDirection: 'row', gap: 16, marginBottom: 16 },
+  tripMeta: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginBottom: 12 },
   metaItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   metaText: { fontSize: 14, color: Brand.body, fontWeight: '600' },
 
-  cardActions: { flexDirection: 'row', gap: 10, borderTopWidth: 1, borderTopColor: Brand.line, paddingTop: 16 },
+  detailsHint: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 14 },
+  detailsHintText: { fontSize: 12.5, fontWeight: '700', color: Brand.green },
+
+  cardActions: { flexDirection: 'row', gap: 8, borderTopWidth: 1, borderTopColor: Brand.line, paddingTop: 16 },
   actionBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 10, borderRadius: 10, flex: 1 },
   mapBtn: { backgroundColor: Brand.green, flex: 2 },
   mapBtnText: { color: Brand.white, fontSize: 14, fontWeight: '700' },
+  editBtn: { backgroundColor: Brand.mint, borderWidth: 1, borderColor: Brand.green, flex: 1 },
   activateBtn: { backgroundColor: Brand.gold, flex: 2 },
   activateBtnText: { color: Brand.white, fontSize: 14, fontWeight: '700' },
   deleteBtn: { backgroundColor: '#FFF0F0', borderWidth: 1, borderColor: '#FECACA', flex: 1 },

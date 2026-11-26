@@ -20,6 +20,7 @@ import { Brand } from '@/constants/brand';
 import { useAuth } from '@/auth/auth-context';
 import { API_URL } from '@/api/config';
 import { fetchProfile, uploadProfileImage } from '@/api/profile';
+import { getVerificationStatus } from '@/api/business';
 import { useAsync } from '@/hooks/use-async';
 
 const resolveImageUrl = (url?: string | null) => {
@@ -29,19 +30,51 @@ const resolveImageUrl = (url?: string | null) => {
   return `${origin}${url.startsWith('/') ? '' : '/'}${url}`;
 };
 
+// ✅ تحويل أرقام الـ Enum من الباك إند إلى نصوص
+const STATUS_MAP: Record<number, string> = {
+  0: 'NotVerified',
+  1: 'Pending',
+  2: 'Verified',
+  3: 'Rejected',
+};
+
+const normalizeStatus = (raw: any): string => {
+  if (typeof raw === 'number') return STATUS_MAP[raw] ?? 'NotVerified';
+  if (typeof raw === 'string') return raw;
+  return 'NotVerified';
+};
+
 export default function ProfileScreen() {
   const { t, i18n } = useTranslation();
   const { user, signOut } = useAuth();
   const insets = useSafeAreaInsets();
   const isArabic = i18n.language === 'ar';
+  const tr = (ar: string, en: string) => (isArabic ? ar : en);
 
   const { data: profile, loading, reload } = useAsync(fetchProfile, 'profile');
 
-  // ✅ الحل للمشكلة الثانية: إعادة جلب البيانات تلقائياً عند العودة لهذه الصفحة
+  // ✅ حالة التوثيق
+  const [verification, setVerification] = useState<any>(null);
+  const [loadingVerification, setLoadingVerification] = useState(true);
+
+  const fetchVerificationStatus = useCallback(async () => {
+    setLoadingVerification(true);
+    const status = await getVerificationStatus();
+    if (status) {
+      // تطبيع الـ status إلى نص
+      setVerification({ ...status, status: normalizeStatus(status.status) });
+    } else {
+      // افتراضي: غير موثّق
+      setVerification({ status: 'NotVerified', canAddPlaces: false, notes: null });
+    }
+    setLoadingVerification(false);
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
       reload();
-    }, [reload])
+      fetchVerificationStatus();
+    }, [reload, fetchVerificationStatus])
   );
 
   const [uploading, setUploading] = useState(false);
@@ -50,6 +83,8 @@ export default function ProfileScreen() {
   const userEmail = profile?.email || user?.email || '';
   const userCountry = profile?.country || '';
   const avatarUrl = resolveImageUrl(profile?.profileImageUrl);
+
+  const isVerified = verification?.status === 'Verified';
 
   const handleLogout = () => {
     Alert.alert(
@@ -67,13 +102,13 @@ export default function ProfileScreen() {
     try {
       const result = await uploadProfileImage(uri);
       if (result.success) {
-        Alert.alert(isArabic ? 'تم بنجاح' : 'Success', isArabic ? 'تم تحديث صورتك الشخصية بنجاح' : 'Your profile picture has been updated');
+        Alert.alert(tr('تم بنجاح', 'Success'), tr('تم تحديث صورتك الشخصية بنجاح', 'Profile picture updated'));
         reload();
       } else {
-        Alert.alert(isArabic ? 'تعذر التحديث' : 'Error', result.message || (isArabic ? 'فشل رفع الصورة' : 'Upload failed'));
+        Alert.alert(tr('تعذر التحديث', 'Error'), result.message || tr('فشل رفع الصورة', 'Upload failed'));
       }
     } catch (err: any) {
-      Alert.alert(isArabic ? 'حدث خطأ' : 'Error', err?.serverMessage || (isArabic ? 'حدث خطأ أثناء رفع الصورة' : 'An error occurred'));
+      Alert.alert(tr('حدث خطأ', 'Error'), err?.serverMessage || tr('حدث خطأ أثناء رفع الصورة', 'Upload error'));
     } finally {
       setUploading(false);
     }
@@ -82,7 +117,7 @@ export default function ProfileScreen() {
   const pickImage = async () => {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
-      Alert.alert(isArabic ? 'إذن مطلوب' : 'Permission Required', isArabic ? 'نحتاج إذن الوصول إلى الصور' : 'Photo library permission is required');
+      Alert.alert(tr('إذن مطلوب', 'Permission Required'), tr('نحتاج إذن الوصول إلى الصور', 'Photo library permission required'));
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -98,20 +133,137 @@ export default function ProfileScreen() {
 
   const menuItems = [
     {
-      title: isArabic ? 'الملف الطبي' : 'Medical Profile',
-      subtitle: isArabic ? 'الأمراض والأدوية والحساسية' : 'Diseases, medications and allergies',
+      title: tr('الملف الطبي', 'Medical Profile'),
+      subtitle: tr('الأمراض والأدوية والحساسية', 'Diseases, medications and allergies'),
       icon: 'heart-outline' as const,
       tint: '#E74C3C',
       onPress: () => router.push('/profile/medical'),
     },
     {
-      title: isArabic ? 'أرقام الطوارئ' : 'Emergency Contacts',
-      subtitle: isArabic ? 'أرقام مهمة للحالات الطارئة' : 'Important emergency contact numbers',
+      title: tr('أرقام الطوارئ', 'Emergency Contacts'),
+      subtitle: tr('أرقام مهمة للحالات الطارئة', 'Important emergency contact numbers'),
       icon: 'call-outline' as const,
       tint: '#2E86DE',
-      onPress: () => router.push('/profile/emergency'), // ✅ الحل للمشكلة الأولى
+      onPress: () => router.push('/profile/emergency'),
     },
   ];
+
+  // ✅ القسم الديناميكي للأعمال التجارية
+  const renderBusinessSection = () => {
+    if (loadingVerification) {
+      return (
+        <View style={styles.section}>
+          <View style={[styles.sectionHeader, { flexDirection: isArabic ? 'row-reverse' : 'row' }]}>
+            <View style={styles.sectionDot} />
+            <Text style={styles.sectionTitle}>{tr('الأعمال التجارية', 'Business & Places')}</Text>
+            <View style={styles.sectionLine} />
+          </View>
+          <View style={[styles.menuCard, { padding: 20, alignItems: 'center' }]}>
+            <ActivityIndicator size="small" color={Brand.green} />
+            <Text style={[styles.menuSubtitle, { marginTop: 8 }]}>{tr('جاري التحميل...', 'Loading...')}</Text>
+          </View>
+        </View>
+      );
+    }
+
+    // ✅ الأنواع صريحة (string) لحل خطأ ts(2322)
+    let icon: string = 'briefcase-outline';
+    let tint: string = Brand.muted;
+    let title: string = '';
+    let subtitle: string = '';
+    let actionText: string = '';
+    let actionRoute: string | null = null; // ✅ تم تغيير النوع للسماح بـ null
+    let bgColor: string = '#F8FAF9';
+    let borderColor: string = '#E4EBE6';
+
+    switch (verification?.status) {
+      case 'Pending':
+        title = tr('الطلب قيد المراجعة', 'Request under review');
+        subtitle = tr('تم استلام طلبك وهو قيد المراجعة من قبل فريق الإدارة. سنبلغك فور الانتهاء.', 'Your request is being reviewed by our admin team. We will notify you soon.');
+        actionText = ''; 
+        actionRoute = null; // ✅ إلغاء المسار لمنع التوجيه لصفحة غير موجودة
+        tint = '#D97706';
+        bgColor = '#FFFBEB';
+        borderColor = '#FDE68A';
+        icon = 'time-outline';
+        break;
+
+      case 'Verified':
+        title = tr('حساب موثّق كصاحب عمل', 'Verified Business Owner');
+        subtitle = tr('يمكنك الآن إضافة وإدارة أماكنك التجارية على الخريطة.', 'You can now add and manage your business places on the map.');
+        actionText = tr('إدارة الأماكن', 'Manage Places');
+        actionRoute = '/profile/my-business-places';
+        tint = '#059669';
+        bgColor = '#ECFDF5';
+        borderColor = '#6EE7B7';
+        icon = 'shield-checkmark';
+        break;
+
+      case 'Rejected':
+        title = tr('تم رفض طلب التوثيق', 'Verification Rejected');
+        subtitle = verification?.notes || tr('يرجى مراجعة سبب الرفض وإعادة التقديم بمعلومات أدق.', 'Please review the rejection reason and re-apply with accurate information.');
+        actionText = tr('إعادة تقديم الطلب', 'Re-apply');
+        actionRoute = '/profile/verification-request';
+        tint = '#DC2626';
+        bgColor = '#FEF2F2';
+        borderColor = '#FECACA';
+        icon = 'alert-circle-outline';
+        break;
+
+      case 'NotVerified':
+      default:
+        title = tr('وثّق حسابك لإضافة مكانك', 'Verify to add your place');
+        subtitle = tr('أضف مطعمك، متجرك، أو نشاطك التجاري على خريطة روفايا ليصل إليك آلاف الزوار.', 'Add your business to the Rovaya map and reach thousands of visitors.');
+        actionText = tr('طلب التوثيق', 'Request Verification');
+        actionRoute = '/profile/verification-request';
+        tint = Brand.green;
+        bgColor = '#F0FDF4';
+        borderColor = '#BBF7D0';
+        break;
+    }
+
+    return (
+      <View style={styles.section}>
+        <View style={[styles.sectionHeader, { flexDirection: isArabic ? 'row-reverse' : 'row' }]}>
+          <View style={styles.sectionDot} />
+          <Text style={styles.sectionTitle}>{tr('الأعمال التجارية', 'Business & Places')}</Text>
+          <View style={styles.sectionLine} />
+        </View>
+
+        <Pressable
+          onPress={() => actionRoute ? router.push(actionRoute as any) : null}
+          disabled={!actionRoute} // ✅ تعطيل الضغط تماماً إذا لم يكن هناك مسار (حالة Pending)
+          style={({ pressed }) => [
+            styles.businessCard,
+            {
+              backgroundColor: bgColor,
+              borderColor: borderColor,
+              // إزالة تأثير الضغط إذا لم يكن هناك إجراء متاح
+              opacity: actionRoute ? (pressed ? 0.85 : 1) : 1,
+              transform: actionRoute ? [{ scale: pressed ? 0.98 : 1 }] : [{ scale: 1 }],
+              flexDirection: isArabic ? 'row-reverse' : 'row',
+            },
+          ]}
+        >
+          <View style={[styles.businessIcon, { backgroundColor: `${tint}15` }]}>
+            <Ionicons name={icon as any} size={28} color={tint} />
+          </View>
+          <View style={[styles.businessContent, { alignItems: isArabic ? 'flex-end' : 'flex-start' }]}>
+            <Text style={[styles.businessTitle, { color: tint }]}>{title}</Text>
+            <Text style={styles.businessSubtitle}>{subtitle}</Text>
+            
+            {/* ✅ عرض الزر فقط إذا كان هناك actionRoute معرف */}
+            {actionRoute && (
+              <View style={[styles.actionPill, { backgroundColor: tint }]}>
+                <Text style={styles.actionPillText}>{actionText}</Text>
+                <Ionicons name={isArabic ? 'arrow-back' : 'arrow-forward'} size={14} color="#FFF" />
+              </View>
+            )}
+          </View>
+        </Pressable>
+      </View>
+    );
+  };
 
   const renderMenuSection = (title: string, items: typeof menuItems) => (
     <View style={styles.section}>
@@ -171,10 +323,18 @@ export default function ProfileScreen() {
               <View style={styles.greetingPill}>
                 <Text style={styles.headerGreeting}>{isArabic ? 'مرحباً بعودتك 👋' : 'Welcome back 👋'}</Text>
               </View>
-              <Text style={styles.headerName} numberOfLines={1}>{fullName || (isArabic ? 'مسافر' : 'Traveler')}</Text>
+              <View style={{ flexDirection: isArabic ? 'row-reverse' : 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <Text style={styles.headerName} numberOfLines={1}>{fullName || (isArabic ? 'مسافر' : 'Traveler')}</Text>
+                {/* ✅ شارة التوثيق */}
+                {isVerified && (
+                  <View style={styles.verifiedBadge}>
+                    <Ionicons name="shield-checkmark" size={14} color="#FFF" />
+                    <Text style={styles.verifiedBadgeText}>{isArabic ? 'موثّق' : 'Verified'}</Text>
+                  </View>
+                )}
+              </View>
               <Text style={styles.headerSubtitle}>{isArabic ? 'اكتشف المزيد من رحلتك مع روفايا' : 'Make every journey memorable with ROVAYA'}</Text>
             </View>
-        
           </View>
           <View style={styles.decorCircleOne} />
           <View style={styles.decorCircleTwo} />
@@ -245,6 +405,9 @@ export default function ProfileScreen() {
 
         {renderMenuSection(isArabic ? 'المعلومات الشخصية' : 'Personal Information', menuItems)}
 
+        {/* ✅ القسم الديناميكي للأعمال التجارية */}
+        {renderBusinessSection()}
+
         {/* ---------- Footer ---------- */}
         <View style={styles.footer}>
           <View style={styles.footerLogo}>
@@ -269,12 +432,15 @@ const styles = StyleSheet.create({
   headerText: { flex: 1 },
   greetingPill: { backgroundColor: 'rgba(255,255,255,0.15)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)', marginBottom: 10 },
   headerGreeting: { fontSize: 12, color: '#FFFFFF', fontWeight: '700' },
-  headerName: { color: '#FFFFFF', fontSize: 28, fontWeight: '900', maxWidth: '95%' },
+  headerName: { color: '#FFFFFF', fontSize: 28, fontWeight: '900' },
   headerSubtitle: { color: 'rgba(255,255,255,0.78)', fontSize: 12, marginTop: 8 },
-  logoutButton: { width: 44, height: 44, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' },
   decorCircleOne: { position: 'absolute', width: 190, height: 190, borderRadius: 95, backgroundColor: 'rgba(255,255,255,0.05)', right: -65, top: -70 },
   decorCircleTwo: { position: 'absolute', width: 120, height: 120, borderRadius: 60, backgroundColor: 'rgba(255,255,255,0.045)', left: -40, bottom: -45 },
   decorCircleThree: { position: 'absolute', width: 60, height: 60, borderRadius: 30, backgroundColor: 'rgba(46,204,113,0.18)', right: 60, bottom: 30 },
+
+  /* ✅ شارة التوثيق */
+  verifiedBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(255,255,255,0.25)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' },
+  verifiedBadgeText: { color: '#FFF', fontSize: 11, fontWeight: '800' },
 
   /* Profile card */
   profileCard: { backgroundColor: '#FFFFFF', marginHorizontal: 20, marginTop: -56, borderRadius: 28, paddingHorizontal: 22, paddingTop: 22, paddingBottom: 22, alignItems: 'center', elevation: 6, shadowColor: '#173C2B', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.09, shadowRadius: 16, zIndex: 3 },
@@ -313,6 +479,15 @@ const styles = StyleSheet.create({
   menuSubtitle: { color: '#929E97', fontSize: 11, fontWeight: '500' },
   chevronCircle: { width: 30, height: 30, borderRadius: 15, backgroundColor: '#EDF6F0', alignItems: 'center', justifyContent: 'center' },
   menuDivider: { height: 1, backgroundColor: '#F0F3F1', marginHorizontal: 5 },
+
+  /* ✅ Business Card */
+  businessCard: { borderRadius: 22, padding: 18, borderWidth: 1, gap: 14, elevation: 2, shadowColor: '#173C2B', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.04, shadowRadius: 8 },
+  businessIcon: { width: 52, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  businessContent: { flex: 1, gap: 6 },
+  businessTitle: { fontSize: 15, fontWeight: '900' },
+  businessSubtitle: { color: '#5C6F65', fontSize: 12, lineHeight: 18 },
+  actionPill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, marginTop: 4, alignSelf: 'flex-start' },
+  actionPillText: { color: '#FFF', fontSize: 12, fontWeight: '800' },
 
   /* Footer */
   footer: { alignItems: 'center', marginTop: 36, paddingHorizontal: 25 },

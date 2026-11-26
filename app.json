@@ -75,7 +75,8 @@
         {
           "locationAlwaysAndWhenInUsePermission": "يحتاج تطبيق Rovaya إلى موقعك لعرض الخريطة ورسم المسار بين الأماكن السياحية."
         }
-      ]
+      ],
+      "expo-video"
     ],
     "experiments": {
       "typedRoutes": false,
